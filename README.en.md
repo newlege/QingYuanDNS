@@ -15,7 +15,11 @@ Compare Windows name resolution with DNS-over-HTTPS answers from Cloudflare and 
 
 ## Reading the results
 
-CDN routing, caches, proxies and existing hosts entries can explain discrepancies. A mismatch alone does not establish DNS poisoning. The bulk selector requires IPv4 responses from both providers and enough successful TLS checks. The providers may return different addresses. An asterisk indicates incomplete checks. Manual selection allows a verified address from a single provider.
+**hosts 状态** compares the complete set of addresses Windows returned with the entries managed by QingYuanDNS. **已生效** means the sets match regardless of order. **不一致** indicates extra or missing addresses. The footer counts matches among the managed domains scanned.
+
+**公网对比** checks whether every system address appears in the current DoH answers. You may see **地址不同** even when the hosts entries match Windows. CDN routing can change the answers. A difference alone does not establish DNS poisoning or require another write. A match does not guarantee connectivity.
+
+The bulk selector requires IPv4 responses from both providers and enough successful TLS checks. The providers may return different addresses. An asterisk indicates incomplete checks. Manual selection allows a verified address from a single provider.
 
 The app queries A and AAAA records. By default it verifies and writes IPv4 only. IPv6 is optional. Up to two addresses per family are saved. The target must have IPv4 and support HTTPS on port 443 with TLS 1.2. A proxy may reroute by hostname, and a successful handshake cannot guarantee application access. Applications with their own resolver may ignore hosts entries.
 

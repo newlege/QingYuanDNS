@@ -95,6 +95,18 @@ class Test
             Assert(Hosts.Plan(b, map, false, false, out info) == b);
         }
 
+        var snapshot = Hosts.Managed(Encoding.UTF8.GetBytes(
+            "\ufeff1.1.1.1 Example.COM # QingYuanDNS\r\n8.8.8.8 example.com # QingYuanDNS\n" +
+            "9.9.9.9 manual.example.com\n127.0.0.1 localhost # other\n"));
+        Assert(snapshot.Count == 1);
+        var pinned = snapshot["example.com"];
+        var system = new[] { "8.8.8.8", "1.1.1.1" };
+        Assert(Hosts.Compare(pinned, system) == "已生效");
+        Assert(Resolver.ComparePublic(system, new[] { "1.1.1.1", "9.9.9.9" }) == "地址不同");
+        Assert(Resolver.ComparePublic(system, system) == "地址相符");
+        Assert(Hosts.Compare(pinned, new[] { "8.8.8.8" }) == "不一致");
+        Assert(Hosts.Compare(pinned, system.Concat(new[] { "2606:4700::1111" }).ToArray()) == "不一致");
+        Assert(Hosts.Compare(pinned, new string[0]) == "系统未知");
         Console.WriteLine("hosts tests PASS");
     }
 }

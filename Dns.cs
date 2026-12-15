@@ -20,12 +20,13 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("清源 DNS")]
 [assembly: AssemblyProduct("清源 DNS")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 class Result
 {
     public string Host, Local = "—", Status = "等待查询", Detail = "";
     public List<string> Good = new List<string>();
     public bool Reliable;
+    public string Mapping = "未托管";
     public bool OK
     {
         get
@@ -194,7 +195,13 @@ class Resolver
         }
     }
 
-    public static Result Run(string h, Uri proxy, bool ipv6)
+    public static string ComparePublic(string[] system, string[] candidates)
+    {
+        if (system.Length == 0) return "系统未知";
+        return system.All(x => candidates.Contains(x)) ? "地址相符" : "地址不同";
+    }
+
+    public static Result Run(string h, Uri proxy, bool ipv6, Dictionary<string, HashSet<string>> pins)
     {
         var result = new Result
         {
@@ -221,6 +228,16 @@ class Resolver
         result.Local = system.Length == 0 ? "未解析" : String.Join(", ", system);
         var log = new StringBuilder();
         log.AppendLine(h + "    系统：" + result.Local);
+        HashSet<string> pinned;
+        if (pins == null)
+            result.Mapping = "读取失败";
+        else if (pins.TryGetValue(h, out pinned))
+        {
+            result.Mapping = Hosts.Compare(pinned, system);
+            log.AppendLine("hosts    " + String.Join(", ", pinned) + "    " + result.Mapping);
+        }
+        else
+            log.AppendLine("hosts    没有本工具托管的记录");
         foreach (var q in all)
             log.AppendLine(q.Label + "    " + (q.Error ?? (q.IP.Count == 0 ? "无公网记录" : String.Join("  ", q.IP))));
         var candidates = all.SelectMany(q => q.IP).GroupBy(x => x).OrderByDescending(g => g.Count()).Select(g => g.Key).ToArray();
@@ -249,8 +266,9 @@ class Resolver
         }
         else
         {
-            bool diff = system.Length == 0 || system.Any(x => !candidates.Contains(x));
-            result.Status = diff ? "解析有差异" : "记录相符";
+            result.Status = ComparePublic(system, candidates);
+            if (result.Status == "地址不同" && result.Mapping == "已生效")
+                log.AppendLine("系统与托管记录一致。本次 DoH 未返回部分已固定的 IP，可能是 CDN 调度或地址变更。无需仅因差异反复写入。");
             result.Reliable = all[0].IP.Count > 0 && all[2].IP.Count > 0 && (!ipv6 || (all[1].Error == null && all[3].Error == null)) && result.Good.Count(x => !x.Contains(":")) >= Math.Min(2, selected.Count(x => !x.Contains(":")));
             if (all.Any(x => x.Error != null) || !result.Reliable)
                 result.Status += " *";
@@ -275,6 +293,32 @@ class Hosts
         if (b.Contains((byte)0))
             throw new Exception("不支持此 hosts 编码，已停止。");
         return b;
+    }
+
+    // One read-only snapshot per scan. Ignore entries owned by other tools.
+    public static Dictionary<string, HashSet<string>> Managed(byte[] data)
+    {
+        var map = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (string line in Encoding.UTF8.GetString(data).TrimStart((char)0xfeff).Split('\n'))
+        {
+            var parts = line.Split(new[] { '#' }, 2);
+            if (parts.Length != 2 || "#" + parts[1].TrimEnd() != Mark) continue;
+            var cols = Regex.Split(parts[0].Trim(), @"\s+");
+            IPAddress address;
+            if (cols.Length != 2 || !IPAddress.TryParse(cols[0], out address)) continue;
+            string domain = cols[1].TrimEnd('.');
+            HashSet<string> entries;
+            if (!map.TryGetValue(domain, out entries))
+                map[domain] = entries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            entries.Add(address.ToString());
+        }
+        return map;
+    }
+
+    public static string Compare(HashSet<string> pinned, string[] system)
+    {
+        if (system.Length == 0) return "系统未知";
+        return pinned.SetEquals(system) ? "已生效" : "不一致";
     }
 
     public static string Hash(byte[] b)
@@ -477,7 +521,7 @@ class Window : Form
     public Window()
     {
         SuspendLayout();
-        Text = "清源 DNS    ·    域名解析与 hosts 管理";
+        Text = "清源 DNS 1.0.1    ·    域名解析与 hosts 管理";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
@@ -526,6 +570,8 @@ class Window : Form
         });
         grid = Put(new DataGridView { AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, AllowUserToOrderColumns = false, RowHeadersVisible = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, BackgroundColor = Color.White, BorderStyle = BorderStyle.None, GridColor = Paper, CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, EnableHeadersVisualStyles = false, ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing, ColumnHeadersHeight = 36 }, 294, 164, 742, 232, W | AnchorStyles.Bottom);
         grid.RowTemplate.Height = 32;
+        grid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+        grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCellsExceptHeaders;
         grid.ColumnHeadersDefaultCellStyle.BackColor = Navy;
         grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.White;
         grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(213, 242, 238);
@@ -537,16 +583,14 @@ class Window : Form
             "域名",
             "系统解析",
             "已验证地址",
-            "对比结果"
+            "公网对比",
+            "hosts 状态"
         };
         int[] weights =
         {
-            26,
-            25,
-            25,
-            18
+            24, 20, 22, 15, 13
         };
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < titles.Length; i++)
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = titles[i], ReadOnly = true, FillWeight = weights[i], SortMode = DataGridViewColumnSortMode.NotSortable });
         grid.SelectionChanged += (o, e) => ShowDetails();
         grid.CurrentCellDirtyStateChanged += (o, e) =>
@@ -555,7 +599,7 @@ class Window : Form
                 grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
         };
         Caption("解析详情", 294, 404, 111, 34, 10, Navy, true, B);
-        Caption("差异可能来自 CDN 调度，不能单独证明污染。", 413, 404, 420, 34, 9, Muted, false, B);
+        Caption("hosts 已生效时，公网地址仍可能因 CDN 调度而不同。", 413, 404, 420, 34, 9, Muted, false, B);
         copy = Btn("复制详情", 936, 401, 100, Color.White, R, () =>
         {
             try
@@ -750,12 +794,15 @@ class Window : Form
             SaveConfig();
             grid.Rows.Clear();
             scanned = DateTime.MinValue;
+            Dictionary<string, HashSet<string>> pins = null;
+            try { pins = Hosts.Managed(Hosts.Read(Hosts.PathName)); }
+            catch (Exception ex) { detail.Text = "无法读取 hosts：" + ex.Message; }
             var rows = new Dictionary<string, DataGridViewRow>();
             foreach (string h in hosts)
                 rows[h] = grid.Rows[grid.Rows.Add(false, h, "—", "—", "等待查询")];
             var queue = new Queue<string>(hosts);
             var jobs = new List<Task<Result>>();
-            int done = 0, good = 0;
+            int done = 0, good = 0, active = 0, managed = 0;
             detail.Text = "正在查询两家 DoH 服务，并验证 IP 对应的域名证书…";
             while (queue.Count > 0 || jobs.Count > 0)
             {
@@ -772,7 +819,7 @@ class Window : Form
                 {
                     string h = queue.Dequeue();
                     rows[h].Cells[4].Value = "检测中…";
-                    jobs.Add(Task.Run(() => Resolver.Run(h, p, v6)));
+                    jobs.Add(Task.Run(() => Resolver.Run(h, p, v6, pins)));
                 }
 
                 status.Text = String.Format("正在检测   {0} / {1}     ·     {2}", done, hosts.Length, p == null ? "直连" : "经 HTTP 代理");
@@ -787,7 +834,11 @@ class Window : Form
                 row.Cells[2].Value = r.Local;
                 row.Cells[3].Value = r.OK ? String.Join(", ", r.Good) : "—";
                 row.Cells[4].Value = r.Status;
-                row.Cells[4].Style.ForeColor = r.OK ? Teal : Color.Firebrick;
+                row.Cells[4].Style.ForeColor = !r.OK ? Color.Firebrick : r.Status.StartsWith("地址相符") ? Teal : Color.DarkGoldenrod;
+                row.Cells[5].Value = r.Mapping;
+                row.Cells[5].Style.ForeColor = r.Mapping == "已生效" ? Teal : r.Mapping == "未托管" ? Muted : Color.Firebrick;
+                if (r.Mapping == "已生效") active++;
+                if (pins != null && pins.ContainsKey(r.Host)) managed++;
                 if (row == grid.CurrentRow)
                     ShowDetails();
             }
@@ -800,7 +851,7 @@ class Window : Form
             }
 
             scanned = DateTime.Now;
-            status.Text = scanned.ToString("HH:mm:ss") + "    " + good + " / " + hosts.Length + " 个域名通过验证。勾选需要处理的行，可在预览中查看完整地址。";
+            status.Text = scanned.ToString("HH:mm:ss") + "    " + good + " / " + hosts.Length + " 个域名通过验证。   " + (pins == null ? "hosts 读取失败" : "托管记录与系统一致：" + active + " / " + managed + " 个域名。");
             if (periodic)
                 Change(true, false);
         }
