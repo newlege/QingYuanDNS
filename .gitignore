@@ -1,0 +1,12 @@
+*.exe
+*.pdb
+*.bak
+*.tmp
+*.user
+*.suo
+.vs/
+bin/
+obj/
+settings.txt
+hosts
+.env

@@ -1,0 +1,32 @@
+# QingYuanDNS
+
+[简体中文](README.md) · [Download for Windows x64](https://github.com/newlege/QingYuanDNS/releases/latest/download/QingYuanDNS.exe) · [Releases and checksums](https://github.com/newlege/QingYuanDNS/releases) · [MIT license](LICENSE)
+
+Compare Windows name resolution with DNS-over-HTTPS answers from Cloudflare and Google. Check candidate addresses against the original hostname's TLS certificate, then optionally preview and pin selected addresses in the Windows hosts file. The interface is in Simplified Chinese.
+
+![Results with system addresses, verified addresses and individual DNS responses](docs/main.png)
+
+## Quick start
+
+1. Run `QingYuanDNS.exe` on Windows x64 with .NET Framework 4.8. The executable is unsigned. Compare `Get-FileHash .\QingYuanDNS.exe` in PowerShell with the release's `SHA256SUMS.txt`.
+2. Check the proxy field. The app looks for an enabled local HTTP proxy and otherwise defaults to `127.0.0.1:7890`. Use an unauthenticated HTTP or mixed port. Clear the field for direct connections.
+3. Enter up to 50 public hostnames, one per line. Select **检测全部域名** (scan all), then click a row for details. Queries do not require administrator rights.
+4. To pin addresses, choose **管理员重启** (restart as administrator), scan again and select rows. Click **预览并写入 hosts** (preview and write). Review existing entries carefully. Single-host mappings can be replaced. Conflicting aliases, annotated entries and special addresses are skipped.
+
+## Reading the results
+
+CDN routing, caches, proxies and existing hosts entries can explain discrepancies. A mismatch alone does not establish DNS poisoning. The bulk selector requires IPv4 responses from both providers and enough successful TLS checks. The providers may return different addresses. An asterisk indicates incomplete checks. Manual selection allows a verified address from a single provider.
+
+The app queries A and AAAA records. By default it verifies and writes IPv4 only. IPv6 is optional. Up to two addresses per family are saved. The target must have IPv4 and support HTTPS on port 443 with TLS 1.2. A proxy may reroute by hostname, and a successful handshake cannot guarantee application access. Applications with their own resolver may ignore hosts entries.
+
+## Refresh and recovery
+
+Optional six-hour refresh runs only while the elevated window stays open. It updates eligible listed domains marked with `# QingYuanDNS`. Closing the app, editing settings or rolling back stops refresh.
+
+Removing a name from the list leaves its mappings in place. **移除勾选的托管记录** removes selected managed entries. **回滚上次写入** restores the full previous file if checksums still match. Rollback also creates a backup. The app retains up to ten backups at `%WINDIR%\System32\drivers\etc\hosts.qingyuan.*.bak`.
+
+## Privacy and development
+
+Hostnames go to the system resolver, Cloudflare and Google. Your proxy may see destinations. Avoid private names and redact sensitive details in [issues](https://github.com/newlege/QingYuanDNS/issues). Settings are stored in `%LOCALAPPDATA%\QingYuanDNS\settings.txt`.
+
+Run `build.cmd` on Windows x64 to compile the executable. Run `test.cmd` for offline tests of updates, removal, rollback and conflict handling against temporary files. Tests leave the system hosts file untouched.
