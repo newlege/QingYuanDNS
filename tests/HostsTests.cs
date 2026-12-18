@@ -25,6 +25,34 @@ class Test
             throw new Exception("assert failed");
     }
 
+    // Loopback only. Accept the proxy CONNECT and deliberately withhold its reply.
+    static void TestProxyStop()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            using (var cancel = new CancellationTokenSource())
+            {
+                var proxy = new Uri("http://" + listener.LocalEndpoint);
+                var accept = listener.AcceptTcpClientAsync();
+                var job = Task.Run(() => Resolver.Run("127.0.0.1", proxy, false, null, cancel.Token), cancel.Token);
+                Assert(accept.Wait(4000));
+                using (var client = accept.Result)
+                {
+                    client.ReceiveTimeout = 3000;
+                    Assert(client.GetStream().ReadByte() == 'C');
+                    var stop = Task.Run(() => cancel.Cancel());
+                    Assert(stop.Wait(3000));
+                    Assert(Task.WaitAny(new Task[] { job }, 3000) == 0 && job.IsCanceled);
+                }
+            }
+        }
+        finally { listener.Stop(); }
+        Console.WriteLine("stalled proxy cancellation PASS");
+    }
+
+    [STAThread]
     static void Main()
     {
         System.Net.ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
@@ -107,6 +135,23 @@ class Test
         Assert(Hosts.Compare(pinned, new[] { "8.8.8.8" }) == "不一致");
         Assert(Hosts.Compare(pinned, system.Concat(new[] { "2606:4700::1111" }).ToArray()) == "不一致");
         Assert(Hosts.Compare(pinned, new string[0]) == "系统未知");
+        int duplicates;
+        Assert(Resolver.Domains("EXAMPLE.com.；example.com，www.example.com", out duplicates).Length == 2 && duplicates == 1);
+        foreach (var invalid in new[] { "good.example.com\nhttps://bad.example.com", "localhost", "127.0.0.1",
+            String.Join(",", Enumerable.Range(0, 51).Select(i => i + ".example.com")) })
+        {
+            threw = false;
+            try { Resolver.Domains(invalid, out duplicates); }
+            catch (FormatException) { threw = true; }
+            Assert(threw);
+        }
+        var aliases = Encoding.ASCII.GetBytes("1.1.1.1 alias.com EXAMPLE.COM. # protect\n8.8.8.8 other.com\n");
+        map.Add("other.com", new List<string> { "9.9.9.9" });
+        var mixed = Hosts.Plan(aliases, map, false, false, out info);
+        Assert(Encoding.ASCII.GetString(mixed) == "1.1.1.1 alias.com EXAMPLE.COM. # protect\n9.9.9.9\tother.com\t# QingYuanDNS\n");
         Console.WriteLine("hosts tests PASS");
+        TestProxyStop();
+        WindowTests.Run(Directory.CreateDirectory(Path.Combine(dir, "ui")).FullName);
+        Directory.Delete(dir, true);
     }
 }
